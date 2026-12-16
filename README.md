@@ -1,124 +1,72 @@
-# Fine-Tuning Phi-3-mini Model with Unsloth and LoRA
+# Fine-Tuning Phi-3 Mini with LoRA for JSON Extraction
 
-This repository provides a step-by-step guide to fine-tune the **Phi-3-mini-4k-instruct-bnb-4bit** model using **Unsloth**, **LoRA adapters**, and **TRL** in **Google Colab**.
+A Google Colab workflow for parameter-efficient fine-tuning (QLoRA) of `unsloth/Phi-3-mini-4k-instruct-bnb-4bit` on a 500-example product specification dataset (`json_extraction_dataset_500.json`), followed by inference testing and 4-bit GGUF (`q4_k_m`) model export.
 
-## 🚀 Features
+## Overview
 
-* Load a pre-trained Phi-3-mini model in 4-bit precision.
-* Prepare custom datasets in JSON format.
-* Apply **LoRA adapters** to efficiently fine-tune the model.
-* Use **SFTTrainer** from TRL for supervised fine-tuning.
-* Test and generate responses using the fine-tuned model.
-* Save the model in **GGUF** format for fast inference and deployment.
+This repository demonstrates how to fine-tune a 4-bit quantized Phi-3 Mini instruction model using Unsloth and Hugging Face `TRL` (`SFTTrainer`) to extract structured JSON fields (`product_name`, `price`, `specs`) from unstructured product descriptions, and export the resulting model in GGUF format for local inference tools.
 
-## 📦 Installation
+## Features
 
-```bash
-!pip install unsloth trl peft accelerate bitsandbytes datasets
+- **4-Bit Quantized Base Model:** Loads `unsloth/Phi-3-mini-4k-instruct-bnb-4bit` with `FastLanguageModel` (`max_seq_length = 2048`).
+- **LoRA Configuration:** Applies LoRA adapters (`r = 64`, `lora_alpha = 128`, `lora_dropout = 0`) across attention and MLP projection layers (`q_proj`, `k_proj`, `v_proj`, `o_proj`, `gate_proj`, `up_proj`, `down_proj`).
+- **Supervised Fine-Tuning:** Trains for 3 epochs using `trl.SFTTrainer` with `fp16`/`bf16` auto-detection and `adamw_8bit`.
+- **GGUF Export:** Exports the fine-tuned model with `q4_k_m` quantization via `model.save_pretrained_gguf` and triggers a Colab file download.
+
+## Technology Stack
+
+- **Language:** Python (Jupyter Notebook)
+- **Libraries Used in Notebook:** `unsloth`, `trl`, `peft`, `accelerate`, `bitsandbytes`, `torch`, `transformers`, `datasets`
+- **Base Model:** `unsloth/Phi-3-mini-4k-instruct-bnb-4bit` (Hugging Face)
+- **Environment:** Google Colab (CUDA GPU, e.g., T4)
+
+## Project Folder Structure
+
+```text
+Fine-Tuning-LLM/
+├── LORA_Fine_Tuning.ipynb            # 12-cell Colab training and GGUF export notebook
+├── json_extraction_dataset_500.json  # 500-example product-to-JSON dataset
+└── README.md
 ```
 
-## 🔧 GPU Check
+## Prerequisites
 
-```python
-import torch
-print(f"CUDA available: {torch.cuda.is_available()}")
-print(f"GPU: {torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'None'}")
-```
+- A CUDA-capable GPU (e.g., Google Colab T4)
+- Python 3.10+ with PyTorch and CUDA support
 
-## 📂 Dataset Preparation
+## Installation and Setup
 
-* Load your dataset from JSON:
+1. Clone the repository or open `LORA_Fine_Tuning.ipynb` directly in Google Colab:
+   ```bash
+   git clone https://github.com/Uma-Aditya/Fine-Tuning-LLM.git
+   cd Fine-Tuning-LLM
+   ```
 
-```python
-import json
-file = json.load(open("json_extraction_dataset_500.json", "r"))
-```
+2. Install the required libraries (as run inside the notebook):
+   ```bash
+   pip install unsloth trl peft accelerate bitsandbytes datasets
+   ```
 
-* Format the prompts for fine-tuning:
+3. Ensure `json_extraction_dataset_500.json` is present in the notebook's working directory.
 
-```python
-def format_prompt(example):
-    return f"### Input: {example['input']}\n### Output: {json.dumps(example['output'])}<|endoftext|>"
+## How to Run
 
-formatted_data = [format_prompt(item) for item in file]
-from datasets import Dataset
-dataset = Dataset.from_dict({"text": formatted_data})
-```
+Open `LORA_Fine_Tuning.ipynb` in Google Colab (with a GPU runtime enabled) and run the cells sequentially from top to bottom:
+1. Load `json_extraction_dataset_500.json`.
+2. Install dependencies and verify CUDA availability.
+3. Load the 4-bit Phi-3 Mini model and attach LoRA adapters.
+4. Format prompts and run `SFTTrainer` for 3 epochs.
+5. Run the inference test cell and export to `gguf_model` (`q4_k_m`).
 
-## ⚙️ Model Loading and LoRA Integration
+*Note: All notebook cells in the committed `.ipynb` file currently have `execution_count: null` (saved unexecuted).*
 
-```python
-from unsloth import FastLanguageModel
-model_name = "unsloth/Phi-3-mini-4k-instruct-bnb-4bit"
-model, tokenizer = FastLanguageModel.from_pretrained(model_name, max_seq_length=2048, dtype=None, load_in_4bit=True)
+## Known Limitations
 
-# Add LoRA adapters
-model = FastLanguageModel.get_peft_model(model, r=64, target_modules=["q_proj","k_proj","v_proj","o_proj","gate_proj","up_proj","down_proj"], lora_alpha=128, lora_dropout=0, bias="none", use_gradient_checkpointing="unsloth", random_state=3407)
-```
+- **Training vs. Inference Prompt Mismatch:** The training dataset formats examples as `### Input: ...\n### Output: ...<|endoftext|>` from plain-text product descriptions, whereas the inference test cell formats an HTML `<div>` snippet using `tokenizer.apply_chat_template(...)`, which does not match the training prompt structure.
+- **Google Colab Coupling:** The final export cell unconditionally imports `google.colab.files` to download the GGUF archive, which will raise an `ImportError` if executed outside Google Colab.
+- **No Validation Split or Metrics:** The full 500-example dataset is used for training with no held-out validation split or automated JSON schema/validity evaluation.
+- **Unpinned Dependencies:** No `requirements.txt` or `pyproject.toml` with pinned package versions is included.
 
-## 🏋️ Fine-Tuning
+## License
 
-```python
-from trl import SFTTrainer
-from transformers import TrainingArguments
-
-trainer = SFTTrainer(model=model, tokenizer=tokenizer, train_dataset=dataset, dataset_text_field="text",
-    max_seq_length=2048, dataset_num_proc=2,
-    args=TrainingArguments(
-        per_device_train_batch_size=2,
-        gradient_accumulation_steps=4,
-        warmup_steps=10,
-        num_train_epochs=3,
-        learning_rate=2e-4,
-        fp16=not torch.cuda.is_bf16_supported(),
-        bf16=torch.cuda.is_bf16_supported(),
-        logging_steps=10,
-        optim="adamw_8bit",
-        weight_decay=0.01,
-        lr_scheduler_type="linear",
-        seed=3407,
-        output_dir="outputs",
-        save_strategy="epoch",
-        save_total_limit=2,
-        dataloader_pin_memory=False,
-        report_to="none",
-    ))
-
-trainer_stats = trainer.train()
-```
-
-## 🧪 Testing the Model
-
-```python
-FastLanguageModel.for_inference(model)
-messages = [{"role": "user", "content": "Extract the product information:\niPad Air$1344audioDell"}]
-inputs = tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=True, return_tensors="pt").to("cuda")
-outputs = model.generate(input_ids=inputs, max_new_tokens=256, use_cache=True, temperature=0.7, do_sample=True, top_p=0.9)
-response = tokenizer.batch_decode(outputs)[0]
-print(response)
-```
-
-## 💾 Saving and Downloading Model
-
-```python
-model.save_pretrained_gguf("gguf_model", tokenizer, quantization_method="q4_k_m")
-
-from google.colab import files
-import os
-
-gguf_files = [f for f in os.listdir("gguf_model") if f.endswith(".gguf")]
-if gguf_files:
-    files.download(os.path.join("gguf_model", gguf_files[0]))
-```
-
-## ⚡ Notes
-
-* Optimized for **GPU training** and low-memory 4-bit fine-tuning.
-* Supports **LoRA adapters** for parameter-efficient tuning.
-* Saves model in **GGUF format** for fast inference.
-* Compatible with **custom JSON datasets** and various instruction-generation tasks.
-
----
-
-**Author:** Your Name
-**Date:** YYYY-MM-DD
+No license file is currently present in this repository.
